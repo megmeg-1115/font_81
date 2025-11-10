@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bloomy Bits (hidden)</title>
+  <style>
+    :root{
+      --bg:#ffeff7; --card:#fff6fb; --text:#5b4254; --muted:#a07b91; --accent:#ff8fcf; --accent2:#ffb3d9;
+    }
+    html,body{height:100%;}
+    body{margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif; background:radial-gradient(1200px 700px at 70% -10%, #ffd0e6 0%, var(--bg) 55%, #ffe5f2 100%); color:var(--text); display:grid; place-items:center;}
+    .app{width:min(720px, 96vw); padding:20px; background:linear-gradient(180deg, rgba(255,255,255,0.6), rgba(255,255,255,0.5)); border:1px solid #ffd3e7; border-radius:24px; box-shadow:0 10px 36px rgba(255, 130, 190, .25);}
+    header{display:flex; align-items:center; gap:10px; margin-bottom:14px}
+    .dot{width:10px; height:10px; background:var(--accent); border-radius:3px; box-shadow:0 0 14px var(--accent)}
+    h1{display:none}
+    .wrap{display:grid; grid-template-columns: 1fr 1fr; gap:18px}
+    .card{background:var(--card); border:1px solid #ffd3e7; border-radius:16px; padding:14px}
+    canvas{width:100%; aspect-ratio:1/1; image-rendering: pixelated; background:#ffe9f4; border-radius:12px; border:1px solid #ffc6df}
+    .toolbar{display:flex; gap:10px; flex-wrap:wrap;}
+    button{appearance:none; border:none; padding:10px 14px; border-radius:14px; background:#ffd9eb; color:var(--text); font-weight:700; cursor:pointer; transition:transform .05s ease, box-shadow .2s ease; border:1px solid #ffc0dc; box-shadow:0 6px 10px rgba(255,143,207,.12)}
+    button:active{transform:translateY(1px)}
+    .primary{background:linear-gradient(180deg, #ffb3d9, #ffa1d0); border-color:#ff9bce; box-shadow:0 8px 14px rgba(255,143,207,.18)}
+    .sun{background:linear-gradient(180deg, #ffd4f0, #ffc7ea); border-color:#ffbde5; box-shadow:0 8px 14px rgba(255,201,234,.25)}
+    .fert{background:linear-gradient(180deg, #ffd1f6, #f9b6ff); border-color:#f4a8ff; box-shadow:0 8px 14px rgba(244,168,255,.22)}
+    .on{outline:2px solid var(--accent2)}
+    .stats{display:grid; gap:6px; font-size:14px; color:var(--muted)}
+    .bar{height:10px; background:#ffeaf5; border:1px solid #ffcfe5; border-radius:10px; overflow:hidden}
+    .bar>i{display:block; height:100%; background:linear-gradient(90deg, var(--accent), #ffdef1)}
+    .row{display:grid; grid-template-columns: 90px 1fr auto; gap:10px; align-items:center}
+    .tiny{font-size:12px; color:#a88298}
+    .footer{margin-top:12px; color:var(--muted); font-size:12px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <span class="dot"></span>
+      <!-- タイトルは非表示にしました → 画面上には出しません -->
+      <h1>hidden</h1>
+    </header>
+    <div class="wrap">
+      <section class="card">
+        <canvas id="garden" width="128" height="128" aria-label="dot flower"></canvas>
+      </section>
+      <section class="card">
+        <div class="toolbar" style="margin-bottom:10px">
+          <button id="waterBtn" class="primary">💖 水やり</button>
+          <button id="sunBtn" class="sun">✨ 日光 ON/OFF</button>
+          <button id="fertBtn" class="fert">🎀 肥料</button>
+          <button id="resetBtn">🔄 リセット</button>
+        </div>
+        <div class="stats">
+          <div class="row">
+            <div>成長度</div>
+            <div class="bar"><i id="growthBar" style="width:0%"></i></div>
+            <div id="stageText">芽</div>
+          </div>
+          <div class="row">
+            <div>水分</div>
+            <div class="bar"><i id="waterBar" style="width:60%"></i></div>
+            <div id="waterText">60</div>
+          </div>
+          <div class="row">
+            <div>栄養</div>
+            <div class="bar"><i id="nutriBar" style="width:40%"></i></div>
+            <div id="nutriText">40</div>
+          </div>
+          <div class="tiny">ヒント: 日光ONの間は毎秒成長します（ただし水分が0だと成長しません）</div>
+        </div>
+        <div class="footer">自動保存：ブラウザのローカルストレージに保存されます。</div>
+      </section>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('garden');
+  const ctx = canvas.getContext('2d');
+  const px = 8; // 1セルの描画スケール（128/16=8）
+
+  // ---- ドット花スプライト（16x16）。色は#RRGGBBかnull。
+  // 4段階: 芽→つぼみ→半開→満開
+  const SPRITES = [
+    // stage 0: 芽
+    [
+      '................',
+      '................',
+      '................',
+      '................',
+      '................',
+      '.......44.......',
+      '......4444......',
+      '.......44.......',
+      '........2.......',
+      '.......222......',
+      '......22222.....',
+      '.......222......',
+      '........2.......',
+      '........2.......',
+      '.......22.......',
+      '......2222......',
+    ],
+    // stage 1: つぼみ
+    [
+      '................',
+      '................',
+      '.......55.......',
+      '......5AA5......',
+      '.......55.......',
+      '.......44.......',
+      '......4444......',
+      '.......44.......',
+      '........2.......',
+      '.......222......',
+      '......22222.....',
+      '.......222......',
+      '........2.......',
+      '........2.......',
+      '.......22.......',
+      '......2222......',
+    ],
+    // stage 2: 半開
+    [
+      '................',
+      '......5AA5......',
+      '.....A5555A.....',
+      '....A555555A....',
+      '.....A5555A.....',
+      '......5AA5......',
+      '.......44.......',
+      '......4444......',
+      '.......44.......',
+      '........2.......',
+      '.......222......',
+      '......22222.....',
+      '.......222......',
+      '........2.......',
+      '.......22.......',
+      '......2222......',
+    ],
+    // stage 3: 満開
+    [
+      '......5AA5......',
+      '....A555555A....',
+      '...A55CCC55A...',
+      '...A5CC9CC5A...',
+      '...A55CCC55A...',
+      '....A555555A....',
+      '......5AA5......',
+      '.......44.......',
+      '......4444......',
+      '.......44.......',
+      '........2.......',
+      '.......222......',
+      '......22222.....',
+      '.......222......',
+      '........2.......',
+      '.......222......',
+    ]
+  ];
+  // パレット: 記号→カラー（ピンク系に変更）
+  const PALETTE = {
+    '.': null,
+    '2': '#ff89bd', // stem（ピンク寄りで世界観統一）
+    '4': '#ff6fae', // leaf
+    '5': '#ffd6eb', // petal light pink
+    'A': '#ffa9d3', // petal dark pink
+    'C': '#fff0a6', // yellow highlight
+    '9': '#ffd86b', // center
+  };
+
+  // 背景（ピンク空＆きらきら＆パステル土）
+  function drawBackground(){
+    // sky
+    ctx.fillStyle = '#ffe6f3';
+    ctx.fillRect(0,0,128,96);
+    // soft sparkles
+    ctx.fillStyle = '#ffd3e8';
+    for(let i=0;i<60;i++){
+      const x=Math.floor(Math.random()*128), y=Math.floor(Math.random()*70);
+      ctx.fillRect(x,y,1,1);
+    }
+    // soil (pastel pink)
+    for(let y=96;y<128;y++){
+      for(let x=0;x<128;x++){
+        const r = (x*17 + y*23) % 7;
+        ctx.fillStyle = r<3? '#ffc9de' : '#ffb9d6';
+        ctx.fillRect(x,y,1,1);
+      }
+    }
+  }
+
+  function drawSprite(stage){
+    const grid = SPRITES[Math.max(0, Math.min(stage, SPRITES.length-1))];
+    for(let y=0;y<16;y++){
+      for(let x=0;x<16;x++){
+        const ch = grid[y][x];
+        const color = PALETTE[ch];
+        if(!color) continue;
+        ctx.fillStyle = color;
+        ctx.fillRect( (x+0.5)*px, (y+0.5)*px, px, px );
+      }
+    }
+  }
+
+  // ---- 状態管理 ----
+  const state = load() || { stage:0, growth:0, water:60, nutri:40, sun:false };
+
+  function save(){
+    localStorage.setItem('dot-flower', JSON.stringify(state));
+  }
+  function load(){
+    try{ return JSON.parse(localStorage.getItem('dot-flower')); }catch{ return null }
+  }
+  function reset(){
+    state.stage=0; state.growth=0; state.water=60; state.nutri=40; state.sun=false; save(); render();
+  }
+
+  // ---- UI反映 ----
+  const growthBar = document.getElementById('growthBar');
+  const waterBar = document.getElementById('waterBar');
+  const nutriBar = document.getElementById('nutriBar');
+  const stageText = document.getElementById('stageText');
+  const waterText = document.getElementById('waterText');
+  const nutriText = document.getElementById('nutriText');
+  const sunBtn = document.getElementById('sunBtn');
+
+  function stageName(){
+    return ['芽','つぼみ','半開','満開'][state.stage] || '満開';
+  }
+  function render(){
+    drawBackground();
+    drawSprite(state.stage);
+    const need = 100; // 次の段階に必要な成長
+    growthBar.style.width = Math.min(100, (state.growth%need))+'%';
+    waterBar.style.width = Math.max(0, Math.min(100, state.water))+'%';
+    nutriBar.style.width = Math.max(0, Math.min(100, state.nutri))+'%';
+    stageText.textContent = stageName();
+    waterText.textContent = Math.round(state.water);
+    nutriText.textContent = Math.round(state.nutri);
+    sunBtn.classList.toggle('on', state.sun);
+  }
+
+  // ---- 成長ループ ----
+  let last = performance.now();
+  function tick(now){
+    const dt = Math.min(2, (now - last)/1000); // 秒
+    last = now;
+    // 水分は少しずつ減る
+    state.water -= dt * (state.sun ? 3 : 1.2);
+    if(state.water < 0) state.water = 0;
+
+    // 成長条件: 日光ON & 水分>0
+    if(state.sun && state.water > 0){
+      const base = 8; // 1秒あたり成長
+      const bonus = 1 + (state.nutri/100)*0.7; // 栄養ボーナス
+      state.growth += dt * base * bonus;
+      // 栄養も少しずつ消費
+      state.nutri = Math.max(0, state.nutri - dt*0.6);
+    }
+    // 成長段階の更新
+    const need = 100;
+    const newStage = Math.min(3, Math.floor(state.growth / need));
+    if(newStage !== state.stage){ state.stage = newStage; }
+
+    render();
+    save();
+    requestAnimationFrame(tick);
+  }
+
+  // ---- 操作 ----
+  document.getElementById('waterBtn').addEventListener('click', () => {
+    state.water = Math.min(100, state.water + 20);
+    state.growth += 2; // ちょっとだけ成長
+    render(); save();
+  });
+  document.getElementById('fertBtn').addEventListener('click', () => {
+    state.nutri = Math.min(100, state.nutri + 25);
+    state.growth += 3;
+    render(); save();
+  });
+  sunBtn.addEventListener('click', () => {
+    state.sun = !state.sun; render(); save();
+  });
+  document.getElementById('resetBtn').addEventListener('click', reset);
+
+  // 初期描画 & ループ開始
+  render();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
